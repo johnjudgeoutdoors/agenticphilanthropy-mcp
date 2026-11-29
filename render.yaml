@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: agenticphilanthropy-mcp
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: PUBLIC_URL
+        value: https://mcp.agenticphilanthropy.com
