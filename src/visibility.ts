@@ -127,6 +127,21 @@ async function optional(url: string): Promise<FetchResult | null> {
   }
 }
 
+const pageCache = new Map<string, { at: number; page: FetchResult }>();
+
+/** Fetch a site's home page once and share it between checks for 10 minutes. */
+export async function getHomePage(rawUrl: string): Promise<FetchResult> {
+  const raw = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+  const hit = pageCache.get(raw.toLowerCase());
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.page;
+  const page = await safeFetch(raw);
+  if (page.status >= 400) throw new Error(`The site returned HTTP ${page.status}.`);
+  pageCache.set(raw.toLowerCase(), { at: Date.now(), page });
+  return page;
+}
+
+export { visibleText, jsonLdNodes, typesOf, tokens, ORG_TYPE };
+
 export async function visibilityCheck(input: { url: string; ein?: string }): Promise<VisibilityResult> {
   const raw = /^https?:\/\//i.test(input.url) ? input.url : `https://${input.url}`;
   const key = `${raw.toLowerCase()}|${input.ein ?? ""}`;
@@ -138,8 +153,7 @@ export async function visibilityCheck(input: { url: string; ein?: string }): Pro
   if (recent.length >= MAX_PER_MINUTE) throw new Error("Too many visibility checks right now. Try again in a minute.");
   recent.push(now);
 
-  const home = await safeFetch(raw);
-  if (home.status >= 400) throw new Error(`The site returned HTTP ${home.status}.`);
+  const home = await getHomePage(raw);
   const origin = new URL(home.url).origin;
 
   const [llms, robots, mcpCard, elig] = await Promise.all([

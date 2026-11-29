@@ -2,7 +2,7 @@
 
 The MCP server for [AgenticPhilanthropy.com](https://agenticphilanthropy.com). It gives philanthropists, philanthropic advisors and the AI agents they use a shared language and a few dependable public-data tools.
 
-This is **Phase 1** (v0.2): public and read-only, with no login and no personal or donor data stored.
+This is **Phase 1** (v0.3): public and read-only, with no login and no personal or donor data stored.
 
 ## What it exposes
 
@@ -14,11 +14,12 @@ This is **Phase 1** (v0.2): public and read-only, with no login and no personal 
 | `lookup_nonprofit` | IRS profile by EIN or name: location, NTEE, 501(c) subsection, ruling date, three most recent 990s |
 | `check_eligibility` | First screen for grant eligibility: subsection, IRS Publication 78, automatic revocation. Returns `likely_eligible`, `review_needed` or `not_eligible` |
 | `ai_visibility_check` | Can AI agents find, read and trust a nonprofit's site? Checks structured data, plain-text readability, description, donate link, llms.txt, robots.txt rules for AI assistants and, with an EIN, the match with IRS records. Returns a score, the top three fixes and ready-to-paste code |
+| `brand_health_check` | Scores a nonprofit's brand on four pillars. **Identity** and **Trust** come from its website and IRS records; **Persona** and **Loyalty** from the organization's own answers (totals and percentages only). Returns pillar scores, the weakest pillar and three 90-day moves (Empower, Innovate, Collaborate). Donor retention is compared with the Fundraising Effectiveness Project's latest figure; other loyalty measures use stated working thresholds |
 | `five_ts_snapshot` | A Five Ts profile from 0 to 5 ratings, with two places to start and a link to the GiveIQ diagnostic |
 
 **Resources**: `agentic-philanthropy://glossary` (JSON) and every Markdown file in `content/` as `agentic-philanthropy://content/<name>`. Add the APP spec or field guide excerpts as `.md` files there and they are served with no code change.
 
-**Prompts**: `five_ts_giving_review` and `draft_philanthropic_mandate`.
+**Prompts**: `five_ts_giving_review`, `draft_philanthropic_mandate`, `persona_card` (supporter persona drafts) and `retention_plan` (a 90-day follow-through cadence across the Five Ts).
 
 ## Run it
 
@@ -72,6 +73,8 @@ It reads only the home page, `/llms.txt`, `/robots.txt` and `/.well-known/mcp.js
 `skills/` holds three `SKILL.md` skills that pair with the server: `agentic-philanthropy-advisor`, `five-ts-giving-review` and `philanthropic-mandate`. They use the common `name` and `description` frontmatter, so they work as Claude skills and as a QM skill pack. In QM, an admin registers this repository with `POST /v1/admin/skill-packs` (`{"url":"<repo url>","ref":"main","config":{"skillGlobs":["skills/*/SKILL.md"]}}`) and imports them.
 
 ## Data sources and terms
+
+- Brand benchmarks live in `src/benchmarks.ts`, each with its source. Update them when a new Fundraising Effectiveness Project report comes out.
 
 - Organization profiles: IRS data via the [ProPublica Nonprofit Explorer API](https://projects.propublica.org/nonprofits/api). Review its terms before commercial use; swap `src/data/propublica.ts` for IRS bulk files or Candid if needed.
 - Eligibility: IRS Publication 78 and automatic revocation bulk files from the Tax Exempt Organization Search.

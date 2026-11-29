@@ -53,7 +53,7 @@ const textOf = (r: any) => r.content.map((c: any) => c.text).join("\n");
 
 test("lists tools, all read-only", async () => {
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ["ai_visibility_check", "check_eligibility", "define_term", "five_ts_snapshot", "lookup_nonprofit"]);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["ai_visibility_check", "brand_health_check", "check_eligibility", "define_term", "five_ts_snapshot", "lookup_nonprofit"]);
   for (const t of tools) assert.equal(t.annotations?.readOnlyHint, true, t.name);
 });
 
@@ -100,7 +100,7 @@ test("resources and prompts", async () => {
   assert.ok(uris.includes("agentic-philanthropy://glossary"));
   assert.ok(uris.includes("agentic-philanthropy://content/five-ts"));
   const { prompts } = await client.listPrompts();
-  assert.deepEqual(prompts.map((p) => p.name).sort(), ["draft_philanthropic_mandate", "five_ts_giving_review"]);
+  assert.deepEqual(prompts.map((p) => p.name).sort(), ["draft_philanthropic_mandate", "five_ts_giving_review", "persona_card", "retention_plan"]);
   const p = await client.getPrompt({ name: "draft_philanthropic_mandate", arguments: { conversation_notes: "Wants to fund trails." } });
   assert.match((p.messages[0].content as any).text, /only when the donor approves/);
 });
@@ -184,4 +184,56 @@ test("private address and robots.txt helpers", async () => {
   assert.deepEqual(blockedAgents("User-agent: *\nDisallow: /"), ["GPTBot", "OAI-SearchBot", "ClaudeBot", "Claude-SearchBot", "PerplexityBot", "Google-Extended", "CCBot"]);
   assert.deepEqual(blockedAgents("User-agent: *\nDisallow: /\n\nUser-agent: ClaudeBot\nAllow: /"), ["GPTBot", "OAI-SearchBot", "Claude-SearchBot", "PerplexityBot", "Google-Extended", "CCBot"]);
   assert.deepEqual(blockedAgents("User-agent: *\nDisallow: /private"), []);
+});
+
+// ---------- Brand health check ----------
+
+const BRAND_HOME = GOOD_HOME.replace("<a href=\"/donate\">Donate</a>", "<a href=\"/donate\">Donate</a> <a href=\"/impact\">Our impact</a> <p>Families and volunteers build together.</p>");
+
+test("brand_health_check scores all four pillars and picks the weakest", async () => {
+  process.env.ALLOW_PRIVATE_FETCH = "1";
+  const site = await startSite({ "/": [200, BRAND_HOME], "/llms.txt": [200, "# Habitat", "text/plain"] });
+  try {
+    const r: any = await client.callTool({
+      name: "brand_health_check",
+      arguments: {
+        url: site.url,
+        ein: "042104348",
+        supporter_groups: ["families", "volunteers", "corporate partners"],
+        voice_words: ["hopeful", "practical", "local"],
+        donor_retention_pct: 35,
+        recurring_donor_pct: 8,
+        volunteer_return_pct: 55,
+        follow_up_days: 10,
+        returning_ts: ["treasure", "time"],
+      },
+    });
+    const sc = r.structuredContent;
+    const byPillar = Object.fromEntries(sc.pillars.map((p: any) => [p.pillar, p.score]));
+    assert.equal(byPillar.identity, 100, textOf(r));
+    assert.ok(byPillar.trust >= 50 && byPillar.trust < 100, `trust ${byPillar.trust}`); // http, not https
+    assert.ok(byPillar.persona < 100); // corporate partners not on the page
+    assert.equal(sc.weakest, "loyalty");
+    assert.match(sc.ninetyDayMoves.empower, /48 hours/);
+    assert.match(textOf(r), /Fundraising Effectiveness Project/);
+    assert.match(textOf(r), /working thresholds/);
+    assert.deepEqual(sc.unscored, []);
+  } finally {
+    site.close();
+  }
+});
+
+test("brand_health_check leaves Persona and Loyalty unscored without answers", async () => {
+  process.env.ALLOW_PRIVATE_FETCH = "1";
+  const site = await startSite({ "/": [200, BARE_HOME] });
+  try {
+    const r: any = await client.callTool({ name: "brand_health_check", arguments: { url: site.url } });
+    const sc = r.structuredContent;
+    assert.deepEqual(sc.unscored.sort(), ["loyalty", "persona"]);
+    assert.ok(["identity", "trust"].includes(sc.weakest));
+    assert.match(textOf(r), /Add your main supporter groups/);
+    assert.doesNotMatch(textOf(r), /Fundraising Effectiveness Project/); // no retention given, no benchmark cited
+  } finally {
+    site.close();
+  }
 });
