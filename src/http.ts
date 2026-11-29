@@ -12,12 +12,12 @@ const PUBLIC_URL = process.env.PUBLIC_URL ?? "https://mcp.agenticphilanthropy.co
 const DISCOVERY = {
   name: "Agentic Philanthropy MCP",
   description:
-    "Agent-readable philanthropy tools from AgenticPhilanthropy.com: glossary, US nonprofit lookup, grant eligibility screen, AI visibility check, and Five Ts snapshot (Time, Talent, Treasure, Trust, Thought).",
+    "Agent-readable philanthropy tools from AgenticPhilanthropy.com: glossary, US nonprofit lookup, grant eligibility screen, AI visibility check, brand health check (Identity, Trust, Persona, Loyalty), and Five Ts snapshot (Time, Talent, Treasure, Trust, Thought).",
   mcp_endpoint: `${PUBLIC_URL}/mcp`,
   transport: "streamable-http",
   version: SERVER_VERSION,
-  tools: ["define_term", "lookup_nonprofit", "check_eligibility", "ai_visibility_check", "five_ts_snapshot"],
-  prompts: ["five_ts_giving_review", "draft_philanthropic_mandate"],
+  tools: ["define_term", "lookup_nonprofit", "check_eligibility", "ai_visibility_check", "brand_health_check", "five_ts_snapshot"],
+  prompts: ["five_ts_giving_review", "draft_philanthropic_mandate", "persona_card", "retention_plan"],
   auth: "none for v0.1.0; OAuth planned for advisor tools",
   contact: "https://agenticphilanthropy.com",
 };

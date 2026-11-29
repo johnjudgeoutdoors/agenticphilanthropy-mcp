@@ -6,10 +6,11 @@ import { GLOSSARY, findTerm, formatEntry, SITE_URL, BOOK_URL } from "./glossary.
 import { getOrganization, searchOrganizations, normalizeEin, formatEin } from "./data/propublica.js";
 import { screenEligibility, VERDICT_LABEL } from "./eligibility.js";
 import { visibilityCheck } from "./visibility.js";
+import { brandHealthCheck } from "./brand.js";
 import { fiveTsSnapshot, TS } from "./fiveTs.js";
 
 export const SERVER_NAME = "agentic-philanthropy";
-export const SERVER_VERSION = "0.2.0";
+export const SERVER_VERSION = "0.3.0";
 
 const INSTRUCTIONS = `Agentic Philanthropy tools for philanthropists and philanthropic advisors, from ${SITE_URL}.
 All tools are read-only. They look things up and draft profiles; they never move money or commit anyone to anything.
@@ -155,6 +156,47 @@ export function createServer(): McpServer {
     },
   );
 
+  const pctField = (d: string) => z.number().min(0).max(100).optional().describe(d);
+  server.registerTool(
+    "brand_health_check",
+    {
+      title: "Brand health check for a nonprofit",
+      description:
+        "Score a nonprofit's brand on four pillars: Identity and Trust (checked from its website and IRS records) and Persona and Loyalty (from the organization's own answers). Returns a score for each pillar, the weakest one, and three 90-day moves (Empower, Innovate, Collaborate). Ask the organization for the Persona and Loyalty answers rather than guessing; leave out what they do not know. Enter totals and percentages only, never names or donor records.",
+      inputSchema: {
+        url: z.string().min(3).describe("The nonprofit's website"),
+        ein: z.string().optional().describe("Optional EIN, to add IRS checks to Identity and Trust"),
+        supporter_groups: z.array(z.string()).max(6).optional().describe("Main supporter groups, for example 'young families', 'retired volunteers', 'local businesses'"),
+        voice_words: z.array(z.string()).max(3).optional().describe("The organization's voice in up to three words"),
+        donor_retention_pct: pctField("Share of last year's donors who gave again this year, 0 to 100"),
+        recurring_donor_pct: pctField("Share of donors who give on a recurring schedule, 0 to 100"),
+        volunteer_return_pct: pctField("Share of last year's volunteers who came back, 0 to 100"),
+        follow_up_days: z.number().min(0).max(365).optional().describe("Typical days before a new supporter hears back personally"),
+        returning_ts: z.array(z.enum(["time", "talent", "treasure", "trust", "thought"])).optional().describe("Which of the Five Ts supporters come back with"),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
+    },
+    async (a) => {
+      if (a.ein && a.ein.replace(/\D/g, "").length !== 9) return fail("An EIN has nine digits.");
+      try {
+        const r = await brandHealthCheck({
+          url: a.url,
+          ein: a.ein,
+          supporterGroups: a.supporter_groups,
+          voiceWords: a.voice_words,
+          donorRetentionPct: a.donor_retention_pct,
+          recurringDonorPct: a.recurring_donor_pct,
+          volunteerReturnPct: a.volunteer_return_pct,
+          followUpDays: a.follow_up_days,
+          returningTs: a.returning_ts,
+        });
+        return { content: [text(r.text)], structuredContent: r.structured as unknown as Record<string, unknown> };
+      } catch (err) {
+        return fail(`Could not check ${a.url}: ${(err as Error).message}`);
+      }
+    },
+  );
+
   const rating = z.number().int().min(0).max(5).optional();
   server.registerTool(
     "five_ts_snapshot",
@@ -250,6 +292,56 @@ export function createServer(): McpServer {
               "limits (amounts, timing, causes or organizations to avoid); what an advisor or agent may do without asking and what always needs the donor's approval; " +
               "and how they want to hear about results. Mark anything you inferred rather than heard as a question for the donor. " +
               "End with a line saying the mandate takes effect only when the donor approves it.",
+          ),
+        },
+      ],
+    }),
+  );
+
+  server.registerPrompt(
+    "persona_card",
+    {
+      title: "Draft supporter persona cards",
+      description: "Draft one-page persona cards for a nonprofit's main supporter groups, for staff to edit. Persona is one of the four brand pillars.",
+      argsSchema: {
+        organization: z.string().describe("What the organization does and where"),
+        supporter_groups: z.string().optional().describe("Main supporter groups, comma separated, if known"),
+      },
+    },
+    ({ organization, supporter_groups }) => ({
+      messages: [
+        {
+          role: "user",
+          content: text(
+            `Draft supporter persona cards for this organization.\n\nOrganization: ${organization}\nSupporter groups: ${supporter_groups ?? "not given; ask me for two to four groups before drafting"}\n\n` +
+              "For each group, write one card with: who they are in a sentence; what they care about; how they contribute across the Five Ts (Time, Talent, Treasure, Trust, Thought); what would make them come back; the words and channels that reach them; and one message the home page could use for them. " +
+              "Call define_term for 'five-ts' first. Describe groups, never real individuals, and do not invent statistics. " +
+              "Mark anything you assumed as a question for staff, and end with a line saying these cards are drafts for the team to test with real supporters.",
+          ),
+        },
+      ],
+    }),
+  );
+
+  server.registerPrompt(
+    "retention_plan",
+    {
+      title: "Draft a Five Ts follow-through plan",
+      description: "Draft a 90-day follow-through cadence that brings supporters back across all Five Ts, not only as repeat donors. Loyalty is one of the four brand pillars.",
+      argsSchema: {
+        organization: z.string().describe("What the organization does and where"),
+        current_practice: z.string().optional().describe("How the organization thanks and follows up with supporters today"),
+      },
+    },
+    ({ organization, current_practice }) => ({
+      messages: [
+        {
+          role: "user",
+          content: text(
+            `Draft a 90-day follow-through plan for this organization.\n\nOrganization: ${organization}\nToday: ${current_practice ?? "not described; ask me before drafting"}\n\n` +
+              "Build it in three stages: immediate follow-through (within 48 hours of any first contribution), consistent feedback (what supporters hear while a project runs), and follow-up after a project ends. " +
+              "Cover all Five Ts: invite donors back with Time, Talent, Trust or Thought, and invite volunteers to give again in other ways. Give the second contribution special attention, since first-time supporters are the least likely to return. " +
+              "For each step say who sends it, by when, and through which channel. Do not send or schedule anything; end with a line saying the plan takes effect only when staff approve it.",
           ),
         },
       ],
