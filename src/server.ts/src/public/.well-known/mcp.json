@@ -1,9 +1,0 @@
-{
-  "name": "Agentic Philanthropy MCP",
-  "description": "Agent-readable inventory for philanthropy using the Five Ts: Time, Talent, Treasure, Trust, Thought.",
-  "mcp_endpoint": "https://mcp.agenticphilanthropy.com/mcp",
-  "version": "0.1.0",
-  "tools": ["search_causes", "get_organization_profile", "list_giving_opportunities", "explain_five_ts"],
-  "auth": "none for v0.1.0, OAuth planned",
-  "contact": "https://agenticphilanthropy.com"
-}
