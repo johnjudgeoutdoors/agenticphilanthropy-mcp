@@ -4,11 +4,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { GLOSSARY, findTerm, formatEntry, SITE_URL, BOOK_URL } from "./glossary.js";
 import { getOrganization, searchOrganizations, normalizeEin, formatEin } from "./data/propublica.js";
-import { pub78Lookup, revocationLookup, irsDataAvailable } from "./data/irs.js";
+import { screenEligibility, VERDICT_LABEL } from "./eligibility.js";
+import { visibilityCheck } from "./visibility.js";
 import { fiveTsSnapshot, TS } from "./fiveTs.js";
 
 export const SERVER_NAME = "agentic-philanthropy";
-export const SERVER_VERSION = "0.1.0";
+export const SERVER_VERSION = "0.2.0";
 
 const INSTRUCTIONS = `Agentic Philanthropy tools for philanthropists and philanthropic advisors, from ${SITE_URL}.
 All tools are read-only. They look things up and draft profiles; they never move money or commit anyone to anything.
@@ -114,55 +115,43 @@ export function createServer(): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
     },
     async ({ ein: einInput }) => {
-      const ein = normalizeEin(einInput);
-      if (ein.length !== 9) return fail("An EIN has nine digits.");
-      const reasons: string[] = [];
-      let org = null;
-      try {
-        org = await getOrganization(ein);
-      } catch (err) {
-        reasons.push(`Organization profile unavailable (${(err as Error).message}).`);
-      }
-      const [pub78, revocation] = await Promise.all([pub78Lookup(ein), revocationLookup(ein)]);
-      const is501c3 = org?.subsection === "501(c)(3)";
-
-      let verdict: "likely_eligible" | "review_needed" | "not_eligible";
-      if (revocation && !revocation.reinstatementDate) {
-        verdict = "not_eligible";
-        reasons.push(`Tax-exempt status was automatically revoked${revocation.revocationDate ? ` on ${revocation.revocationDate}` : ""} and no reinstatement is recorded.`);
-      } else if (pub78?.listed) {
-        verdict = "likely_eligible";
-        reasons.push(`Listed in IRS Publication 78${pub78.codes ? ` (deductibility code ${pub78.codes})` : ""}.`);
-        if (revocation?.reinstatementDate) reasons.push(`Exemption was revoked and later reinstated on ${revocation.reinstatementDate}.`);
-      } else if (pub78 && !pub78.listed) {
-        verdict = is501c3 ? "review_needed" : "not_eligible";
-        reasons.push("Not listed in IRS Publication 78.");
-        if (is501c3) reasons.push("It is a 501(c)(3), so it may be a church, a group-exemption subordinate or newly recognized. Confirm before granting.");
-      } else {
-        verdict = is501c3 ? "review_needed" : org ? "not_eligible" : "review_needed";
-        reasons.push("IRS Publication 78 and revocation data are not loaded on this server, so only the subsection was checked.");
-      }
-      if (org) reasons.push(`IRS subsection: ${org.subsection ?? "unknown"}.`);
-      if (org && !is501c3 && org.subsection) reasons.push("Only 501(c)(3) public charities and some other organizations can generally receive deductible grants.");
-
-      const label = { likely_eligible: "Likely eligible", review_needed: "Review needed", not_eligible: "Not eligible" }[verdict];
+      if (einInput.replace(/\D/g, "").length !== 9) return fail("An EIN has nine digits.");
+      const r = await screenEligibility(einInput);
       const body = [
-        `# ${label}: ${org?.name ?? "EIN " + formatEin(ein)}`,
-        ...reasons.map((r) => `- ${r}`),
+        `# ${VERDICT_LABEL[r.verdict]}: ${r.org?.name ?? "EIN " + formatEin(r.ein)}`,
+        ...r.reasons.map((x) => `- ${x}`),
         "",
         "Confirm in the IRS Tax Exempt Organization Search before making a grant: https://apps.irs.gov/app/eos/",
         "This is a first screen, not legal or tax advice.",
       ].join("\n");
       return {
         content: [text(body)],
-        structuredContent: {
-          ein,
-          name: org?.name ?? null,
-          verdict,
-          reasons,
-          checked: { subsection: Boolean(org), ...irsDataAvailable() },
-        },
+        structuredContent: { ein: r.ein, name: r.org?.name ?? null, verdict: r.verdict, reasons: r.reasons, checked: r.checked },
       };
+    },
+  );
+
+  server.registerTool(
+    "ai_visibility_check",
+    {
+      title: "AI visibility check for a nonprofit",
+      description:
+        "Check whether AI agents can find, read and trust a nonprofit's website: schema.org structured data, plain-text readability, page description, a followable donate link, llms.txt, robots.txt rules for AI assistants, and, with an EIN, whether the site matches IRS records. Returns a score, the top fixes, and ready-to-paste code for them. Reads the home page and three standard files only.",
+      inputSchema: {
+        url: z.string().min(3).describe("The nonprofit's website, for example landtrust.org"),
+        ein: z.string().optional().describe("Optional EIN, to compare the site with IRS records and screen grant eligibility"),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
+    },
+    async ({ url, ein }) => {
+      if (ein && ein.replace(/\D/g, "").length !== 9) return fail("An EIN has nine digits.");
+      try {
+        const r = await visibilityCheck({ url, ein });
+        const { text: body, ...structured } = r;
+        return { content: [text(body)], structuredContent: structured as unknown as Record<string, unknown> };
+      } catch (err) {
+        return fail(`Could not check ${url}: ${(err as Error).message}`);
+      }
     },
   );
 

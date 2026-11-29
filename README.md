@@ -2,7 +2,7 @@
 
 The MCP server for [AgenticPhilanthropy.com](https://agenticphilanthropy.com). It gives philanthropists, philanthropic advisors and the AI agents they use a shared language and a few dependable public-data tools.
 
-This is **Phase 1**: public and read-only, with no login and no personal or donor data stored.
+This is **Phase 1** (v0.2): public and read-only, with no login and no personal or donor data stored.
 
 ## What it exposes
 
@@ -13,6 +13,7 @@ This is **Phase 1**: public and read-only, with no login and no personal or dono
 | `define_term` | Glossary definitions with attribution: agentic philanthropy, Charity of One, ASR, Philanthropic Mandate, velocity of giving, the Five Ts, EIC, the human agency rule |
 | `lookup_nonprofit` | IRS profile by EIN or name: location, NTEE, 501(c) subsection, ruling date, three most recent 990s |
 | `check_eligibility` | First screen for grant eligibility: subsection, IRS Publication 78, automatic revocation. Returns `likely_eligible`, `review_needed` or `not_eligible` |
+| `ai_visibility_check` | Can AI agents find, read and trust a nonprofit's site? Checks structured data, plain-text readability, description, donate link, llms.txt, robots.txt rules for AI assistants and, with an EIN, the match with IRS records. Returns a score, the top three fixes and ready-to-paste code |
 | `five_ts_snapshot` | A Five Ts profile from 0 to 5 ratings, with two places to start and a link to the GiveIQ diagnostic |
 
 **Resources**: `agentic-philanthropy://glossary` (JSON) and every Markdown file in `content/` as `agentic-philanthropy://content/<name>`. Add the APP spec or field guide excerpts as `.md` files there and they are served with no code change.
@@ -62,9 +63,13 @@ Then connect it:
 - **QM** (`yc-software/qm`): an admin registers it with `PUT /v1/admin/mcp-servers/agentic-philanthropy` and `{"name":"Agentic Philanthropy","url":"https://mcp.agenticphilanthropy.com/mcp","auth":"none","enabled":true}`. Because every tool is read-only, QM's default `annotations` approval policy lets them run without pausing.
 - **MCP Registry:** publish a `server.json` to the official registry so clients can discover it.
 
+### How `ai_visibility_check` fetches pages safely
+
+It reads only the home page, `/llms.txt`, `/robots.txt` and `/.well-known/mcp.json`. Requests go to standard web ports only, every resolved address is checked at connect time so private, loopback and cloud metadata addresses are refused (including after redirects), and responses are capped at 2 MB and 8 seconds. Results are cached for 10 minutes per site, and the server allows 20 checks a minute (`VISIBILITY_MAX_PER_MINUTE`). It identifies itself as `AgenticPhilanthropyBot`.
+
 ## Skill pack
 
-`skills/` holds three `SKILL.md` skills that pair with the server: `agentic-philanthropy-advisor`, `five-ts-giving-review` and `philanthropic-mandate`. They use the common `name` and `description` frontmatter, so they work as Claude skills and as a QM skill pack. In QM, an admin registers this repository with `POST /v1/admin/skill-packs` (`{"url":"<repo url>","ref":"v0.1.0","config":{"skillGlobs":["skills/*/SKILL.md"]}}`) and imports them.
+`skills/` holds three `SKILL.md` skills that pair with the server: `agentic-philanthropy-advisor`, `five-ts-giving-review` and `philanthropic-mandate`. They use the common `name` and `description` frontmatter, so they work as Claude skills and as a QM skill pack. In QM, an admin registers this repository with `POST /v1/admin/skill-packs` (`{"url":"<repo url>","ref":"main","config":{"skillGlobs":["skills/*/SKILL.md"]}}`) and imports them.
 
 ## Data sources and terms
 

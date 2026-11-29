@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 
 // Fake IRS bulk files
 const dir = mkdtempSync(path.join(tmpdir(), "irs-"));
@@ -51,7 +53,7 @@ const textOf = (r: any) => r.content.map((c: any) => c.text).join("\n");
 
 test("lists tools, all read-only", async () => {
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ["check_eligibility", "define_term", "five_ts_snapshot", "lookup_nonprofit"]);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["ai_visibility_check", "check_eligibility", "define_term", "five_ts_snapshot", "lookup_nonprofit"]);
   for (const t of tools) assert.equal(t.annotations?.readOnlyHint, true, t.name);
 });
 
@@ -101,4 +103,85 @@ test("resources and prompts", async () => {
   assert.deepEqual(prompts.map((p) => p.name).sort(), ["draft_philanthropic_mandate", "five_ts_giving_review"]);
   const p = await client.getPrompt({ name: "draft_philanthropic_mandate", arguments: { conversation_notes: "Wants to fund trails." } });
   assert.match((p.messages[0].content as any).text, /only when the donor approves/);
+});
+
+// ---------- AI visibility check ----------
+
+const GOOD_HOME = `<!doctype html><html><head><title>Habitat for Humanity Greater Boston</title>
+<meta name="description" content="Habitat for Humanity Greater Boston builds and repairs affordable homes with families across Greater Boston.">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"NGO","name":"Habitat for Humanity Greater Boston","taxID":"04-2104348","nonprofitStatus":"https://schema.org/Nonprofit501c3"}]}</script>
+</head><body><main><h1>Habitat for Humanity Greater Boston</h1>
+<p>${"We build strength, stability and self-reliance through shelter. ".repeat(12)}</p>
+<a href="/donate">Donate</a><footer>EIN 04-2104348</footer></main></body></html>`;
+const BARE_HOME = `<!doctype html><html><head><title>Loading</title></head><body><div id="root"></div><script src="/app.js"></script></body></html>`;
+
+function startSite(routes: Record<string, [number, string, string?]>): Promise<{ url: string; close: () => void }> {
+  return new Promise((resolve) => {
+    const srv = http.createServer((req, res) => {
+      const r = routes[req.url ?? "/"];
+      if (!r) return void res.writeHead(404, { "content-type": "text/html" }).end("<html>not found</html>");
+      res.writeHead(r[0], { "content-type": r[2] ?? "text/html" }).end(r[1]);
+    });
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as AddressInfo;
+      resolve({ url: `http://127.0.0.1:${port}`, close: () => srv.close() });
+    });
+  });
+}
+
+test("ai_visibility_check: an agent-ready site", async () => {
+  process.env.ALLOW_PRIVATE_FETCH = "1";
+  const site = await startSite({
+    "/": [200, GOOD_HOME],
+    "/llms.txt": [200, "# Habitat for Humanity Greater Boston\n\n> Affordable homes.", "text/plain"],
+    "/robots.txt": [200, "User-agent: *\nDisallow: /admin", "text/plain"],
+  });
+  try {
+    const r: any = await client.callTool({ name: "ai_visibility_check", arguments: { url: site.url, ein: "04-2104348" } });
+    const sc = r.structuredContent;
+    assert.equal(sc.score, sc.outOf, textOf(r));
+    assert.equal(sc.rating, "Agent-ready");
+    assert.equal(sc.eligibility.verdict, "likely_eligible");
+  } finally {
+    site.close();
+  }
+});
+
+test("ai_visibility_check: a JavaScript-only site that blocks AI assistants", async () => {
+  process.env.ALLOW_PRIVATE_FETCH = "1";
+  const site = await startSite({
+    "/": [200, BARE_HOME],
+    "/llms.txt": [200, BARE_HOME], // a 200 that is really the home page must not count
+    "/robots.txt": [200, "User-agent: GPTBot\nDisallow: /\n\nUser-agent: ClaudeBot\nDisallow: /", "text/plain"],
+  });
+  try {
+    const r: any = await client.callTool({ name: "ai_visibility_check", arguments: { url: site.url } });
+    const sc = r.structuredContent;
+    assert.equal(sc.score, 0, textOf(r));
+    assert.equal(sc.rating, "Hard for agents to read");
+    assert.equal(sc.topFixes.length, 3);
+    assert.ok(sc.samples.jsonLd && sc.samples.llmsTxt && sc.samples.robotsTxt);
+    assert.match(sc.checks.find((c: any) => c.id === "ai_crawlers").detail, /GPTBot, ClaudeBot/);
+    assert.match(textOf(r), /giveiq\.ai/);
+  } finally {
+    site.close();
+  }
+});
+
+test("ai_visibility_check refuses private network addresses", async () => {
+  delete process.env.ALLOW_PRIVATE_FETCH;
+  for (const url of ["http://127.0.0.1/", "http://169.254.169.254/latest/meta-data/", "http://localhost/", "file:///etc/passwd", "http://[::1]/"]) {
+    const r: any = await client.callTool({ name: "ai_visibility_check", arguments: { url } });
+    assert.equal(r.isError, true, url);
+  }
+});
+
+test("private address and robots.txt helpers", async () => {
+  const { isPrivateAddress } = await import("../src/safeFetch.ts");
+  const { blockedAgents } = await import("../src/visibility.ts");
+  for (const ip of ["10.1.2.3", "172.20.0.1", "192.168.1.1", "100.64.0.1", "::1", "fd00::1", "::ffff:127.0.0.1"]) assert.equal(isPrivateAddress(ip), true, ip);
+  for (const ip of ["8.8.8.8", "151.101.1.1", "2606:4700::1111"]) assert.equal(isPrivateAddress(ip), false, ip);
+  assert.deepEqual(blockedAgents("User-agent: *\nDisallow: /"), ["GPTBot", "OAI-SearchBot", "ClaudeBot", "Claude-SearchBot", "PerplexityBot", "Google-Extended", "CCBot"]);
+  assert.deepEqual(blockedAgents("User-agent: *\nDisallow: /\n\nUser-agent: ClaudeBot\nAllow: /"), ["GPTBot", "OAI-SearchBot", "Claude-SearchBot", "PerplexityBot", "Google-Extended", "CCBot"]);
+  assert.deepEqual(blockedAgents("User-agent: *\nDisallow: /private"), []);
 });
